@@ -1,8 +1,12 @@
 import express from 'express';
 import db from '../database/connection';
 import { DashboardData } from '../types';
+import { requireAuth } from '../middleware/auth';
 
 const router = express.Router();
+
+// All dashboard routes require authentication
+router.use(requireAuth);
 
 // GET /api/dashboard - Get dashboard data
 router.get('/', async (req, res) => {

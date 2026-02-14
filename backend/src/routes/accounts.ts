@@ -1,9 +1,13 @@
 import express from 'express';
 import db from '../database/connection';
 import { BankAccount, CreateBankAccountRequest, UpdateBankAccountRequest } from '../types';
+import { requireAuth } from '../middleware/auth';
 import { z } from 'zod';
 
 const router = express.Router();
+
+// All account routes require authentication
+router.use(requireAuth);
 
 // Validation schema
 const createAccountSchema = z.object({

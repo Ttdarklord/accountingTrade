@@ -6,35 +6,56 @@ import { requireAuth } from '../middleware/auth';
 const router = express.Router();
 
 /**
+ * Fetch journal entries with their lines in a single batch query (avoids N+1)
+ */
+function fetchEntriesWithLines(limit: number, offset: number): any[] {
+  const entries = db.prepare(`
+    SELECT je.*, t.trade_number
+    FROM journal_entries je
+    LEFT JOIN trades t ON je.trade_id = t.id
+    ORDER BY je.entry_date DESC, je.id DESC
+    LIMIT ? OFFSET ?
+  `).all(limit, offset) as JournalEntry[];
+
+  if (entries.length === 0) return entries;
+
+  // Batch fetch all lines for the returned entries in a single query
+  const entryIds = entries.map(e => e.id);
+  const placeholders = entryIds.map(() => '?').join(',');
+  const allLines = db.prepare(`
+    SELECT * FROM journal_entry_lines WHERE journal_entry_id IN (${placeholders})
+  `).all(...entryIds) as JournalEntryLine[];
+
+  // Group lines by journal_entry_id
+  const linesByEntryId = new Map<number, JournalEntryLine[]>();
+  for (const line of allLines) {
+    const existing = linesByEntryId.get(line.journal_entry_id) || [];
+    existing.push(line);
+    linesByEntryId.set(line.journal_entry_id, existing);
+  }
+
+  // Attach lines to entries
+  return entries.map(entry => ({
+    ...entry,
+    lines: linesByEntryId.get(entry.id) || []
+  }));
+}
+
+/**
  * GET /api/journal/entries - Get journal entries
  */
 router.get('/entries', requireAuth, async (req, res) => {
   try {
     const limit = parseInt(req.query.limit as string) || 50;
     const offset = parseInt(req.query.offset as string) || 0;
-    
-    const entries = db.prepare(`
-      SELECT je.*, t.trade_number 
-      FROM journal_entries je
-      LEFT JOIN trades t ON je.trade_id = t.id
-      ORDER BY je.entry_date DESC, je.id DESC 
-      LIMIT ? OFFSET ?
-    `).all(limit, offset) as JournalEntry[];
-    
-    // Get lines for each entry
-    for (const entry of entries) {
-      const lines = db.prepare(`
-        SELECT * FROM journal_entry_lines WHERE journal_entry_id = ?
-      `).all(entry.id) as JournalEntryLine[];
-      (entry as any).lines = lines;
-    }
-    
+
+    const entries = fetchEntriesWithLines(limit, offset);
+
     res.json({
       success: true,
       data: entries
     });
   } catch (error) {
-    console.error('Error fetching journal entries:', error);
     res.status(500).json({
       success: false,
       error: 'Failed to fetch journal entries'
@@ -47,9 +68,8 @@ router.get('/entries', requireAuth, async (req, res) => {
  */
 router.get('/balances', requireAuth, async (req, res) => {
   try {
-    // Calculate balances from journal entry lines
     const balanceData = db.prepare(`
-      SELECT 
+      SELECT
         jel.account_code,
         jel.account_name,
         jel.currency,
@@ -59,7 +79,7 @@ router.get('/balances', requireAuth, async (req, res) => {
       HAVING SUM(jel.debit_amount - jel.credit_amount) != 0
       ORDER BY jel.account_code, jel.currency
     `).all() as any[];
-    
+
     const balances = balanceData.map((row, index) => ({
       id: index + 1,
       account_code: row.account_code,
@@ -68,13 +88,12 @@ router.get('/balances', requireAuth, async (req, res) => {
       balance: Number(row.balance) || 0,
       updated_at: new Date().toISOString()
     }));
-    
+
     res.json({
       success: true,
       data: balances
     });
   } catch (error) {
-    console.error('Error fetching account balances:', error);
     res.status(500).json({
       success: false,
       error: 'Failed to fetch account balances'
@@ -89,29 +108,14 @@ router.get('/', requireAuth, async (req, res) => {
   try {
     const limit = parseInt(req.query.limit as string) || 50;
     const offset = parseInt(req.query.offset as string) || 0;
-    
-    const entries = db.prepare(`
-      SELECT je.*, t.trade_number 
-      FROM journal_entries je
-      LEFT JOIN trades t ON je.trade_id = t.id
-      ORDER BY je.entry_date DESC, je.id DESC 
-      LIMIT ? OFFSET ?
-    `).all(limit, offset) as JournalEntry[];
-    
-    // Get lines for each entry
-    for (const entry of entries) {
-      const lines = db.prepare(`
-        SELECT * FROM journal_entry_lines WHERE journal_entry_id = ?
-      `).all(entry.id) as JournalEntryLine[];
-      (entry as any).lines = lines;
-    }
-    
+
+    const entries = fetchEntriesWithLines(limit, offset);
+
     res.json({
       success: true,
       data: entries
     });
   } catch (error) {
-    console.error('Error fetching journal entries:', error);
     res.status(500).json({
       success: false,
       error: 'Failed to fetch journal entries'
@@ -125,32 +129,30 @@ router.get('/', requireAuth, async (req, res) => {
 router.get('/:id', requireAuth, async (req, res) => {
   try {
     const id = parseInt(req.params.id);
-    
+
     const entry = db.prepare(`
-      SELECT je.*, t.trade_number 
+      SELECT je.*, t.trade_number
       FROM journal_entries je
       LEFT JOIN trades t ON je.trade_id = t.id
       WHERE je.id = ?
     `).get(id) as JournalEntry | undefined;
-    
+
     if (!entry) {
       return res.status(404).json({
         success: false,
         error: 'Journal entry not found'
       });
     }
-    
+
     const lines = db.prepare(`
       SELECT * FROM journal_entry_lines WHERE journal_entry_id = ?
     `).all(id) as JournalEntryLine[];
-    (entry as any).lines = lines;
-    
+
     res.json({
       success: true,
-      data: entry
+      data: { ...entry, lines }
     });
   } catch (error) {
-    console.error('Error fetching journal entry:', error);
     res.status(500).json({
       success: false,
       error: 'Failed to fetch journal entry'
@@ -158,4 +160,4 @@ router.get('/:id', requireAuth, async (req, res) => {
   }
 });
 
-export default router; 
+export default router;

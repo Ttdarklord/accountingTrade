@@ -4,9 +4,13 @@ import { PaymentReceipt, CreateReceiptRequest, DeleteReceiptRequest, RestoreRece
 import { updateCounterpartBalance } from './counterparts';
 import { SettlementService } from '../services/settlementService';
 import { createNotification } from './notifications';
+import { requireAuth } from '../middleware/auth';
 import { z } from 'zod';
 
 const router = express.Router();
+
+// All receipt routes require authentication
+router.use(requireAuth);
 
 // Validation schema for both TOMAN and AED receipts
 const createReceiptSchema = z.object({

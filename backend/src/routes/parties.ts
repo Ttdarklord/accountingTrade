@@ -1,9 +1,13 @@
 import express from 'express';
 import db from '../database/connection';
 import { TradingParty } from '../types';
+import { requireAuth } from '../middleware/auth';
 import { z } from 'zod';
 
 const router = express.Router();
+
+// All party routes require authentication
+router.use(requireAuth);
 
 const createPartySchema = z.object({
   name: z.string().min(1),

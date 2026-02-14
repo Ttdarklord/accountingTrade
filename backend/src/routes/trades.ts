@@ -1,10 +1,15 @@
 import express from 'express';
+import db from '../database/connection';
 import { TradeService } from '../services/tradeService';
 import { CreateTradeRequest, SellFromPositionRequest } from '../types';
 import { createNotification } from './notifications';
+import { requireAuth } from '../middleware/auth';
 import { z } from 'zod';
 
 const router = express.Router();
+
+// All trade routes require authentication
+router.use(requireAuth);
 
 // Validation schemas
 const createTradeSchema = z.object({
@@ -208,11 +213,21 @@ router.put('/:id/status', async (req, res) => {
       });
     }
     
-    // TODO: Implement updateTradeStatus method in TradeService
-    // TradeService.updateTradeStatus(tradeId, status);
-    
+    // Update trade status
+    const result = db.prepare('UPDATE trades SET status = ? WHERE id = ?').run(status, tradeId);
+
+    if (result.changes === 0) {
+      return res.status(404).json({
+        success: false,
+        error: 'Trade not found'
+      });
+    }
+
+    const updatedTrade = TradeService.getTradeById(tradeId);
+
     res.json({
       success: true,
+      data: updatedTrade,
       message: 'Trade status updated successfully'
     });
   } catch (error) {

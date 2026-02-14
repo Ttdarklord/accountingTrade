@@ -63,13 +63,13 @@ export class TradeService {
       );
 
       // Update the trade with profit information
+      // Profit is calculated in the quote currency, so assign to the correct column
+      const profitToman = request.quote_currency === 'TOMAN' ? profit : 0;
+      const profitAed = request.quote_currency === 'AED' ? profit : 0;
       const updateProfit = db.prepare(`
-        UPDATE trades SET 
-          profit_toman = CASE WHEN quote_currency = 'TOMAN' THEN ? ELSE profit_toman END,
-          profit_aed = CASE WHEN quote_currency = 'AED' THEN ? ELSE profit_aed END
-        WHERE id = ?
+        UPDATE trades SET profit_toman = ?, profit_aed = ? WHERE id = ?
       `);
-      updateProfit.run(profit, profit, tradeId);
+      updateProfit.run(profitToman, profitAed, tradeId);
       
       // Create sale journal entry
       AccountingService.createSaleEntry(

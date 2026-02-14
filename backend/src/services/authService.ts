@@ -33,8 +33,20 @@ export interface LoginResponse {
 }
 
 export class AuthService {
-  private static readonly JWT_SECRET = process.env.JWT_SECRET || 'your-super-secret-jwt-key-change-in-production';
-  private static readonly JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || 'your-refresh-secret-change-in-production';
+  private static readonly JWT_SECRET = (() => {
+    const secret = process.env.JWT_SECRET;
+    if (!secret && process.env.NODE_ENV === 'production') {
+      throw new Error('JWT_SECRET environment variable is required in production');
+    }
+    return secret || 'dev-only-jwt-secret-not-for-production';
+  })();
+  private static readonly JWT_REFRESH_SECRET = (() => {
+    const secret = process.env.JWT_REFRESH_SECRET;
+    if (!secret && process.env.NODE_ENV === 'production') {
+      throw new Error('JWT_REFRESH_SECRET environment variable is required in production');
+    }
+    return secret || 'dev-only-refresh-secret-not-for-production';
+  })();
   private static readonly ACCESS_TOKEN_EXPIRY = '15m';
   private static readonly REFRESH_TOKEN_EXPIRY = '7d';
   private static readonly SESSION_TIMEOUT = 2 * 60 * 60 * 1000; // 2 hours in milliseconds
@@ -224,28 +236,15 @@ export class AuthService {
    * Create user session
    */
   static async createSession(userId: number, sessionToken: string, refreshToken: string, ipAddress: string, userAgent: string): Promise<void> {
-    console.log('🔐 Creating session for user ID:', userId);
-    console.log('🔐 Session token:', sessionToken);
-    
     const refreshTokenHash = await this.hashPassword(refreshToken);
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
     const now = new Date().toISOString();
 
-    console.log('🔐 Session expires at:', expiresAt.toISOString());
-    console.log('🔐 Session created at:', now);
-
-    try {
-      const result = db.prepare(`
-        INSERT INTO user_sessions 
-        (user_id, session_token, refresh_token_hash, device_info, ip_address, expires_at, last_activity_at, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(userId, sessionToken, refreshTokenHash, userAgent, ipAddress, expiresAt.toISOString(), now, now);
-
-      console.log('✅ Session created in database with ID:', result.lastInsertRowid);
-    } catch (error) {
-      console.error('❌ Failed to create session in database:', error);
-      throw error;
-    }
+    db.prepare(`
+      INSERT INTO user_sessions
+      (user_id, session_token, refresh_token_hash, device_info, ip_address, expires_at, last_activity_at, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(userId, sessionToken, refreshTokenHash, userAgent, ipAddress, expiresAt.toISOString(), now, now);
   }
 
   /**
@@ -254,55 +253,37 @@ export class AuthService {
   static async updateActivity(sessionToken: string): Promise<boolean> {
     const now = new Date();
     const nowISO = now.toISOString();
-    console.log('🔄 Updating activity for session token');
-    
-    // First check if session exists
+
     const existingSession = db.prepare(`
-      SELECT user_id, last_activity_at, expires_at FROM user_sessions 
+      SELECT user_id, last_activity_at, expires_at FROM user_sessions
       WHERE session_token = ?
     `).get(sessionToken) as any;
 
     if (!existingSession) {
-      console.log('❌ No session found for activity update');
       return false;
     }
 
-    console.log('🔄 Existing session found for user:', existingSession.user_id);
-    console.log('🔄 Session expires at:', existingSession.expires_at);
-    
-    // Check if session has expired
     if (existingSession.expires_at < nowISO) {
-      console.log('❌ Session has expired, deleting');
       db.prepare('DELETE FROM user_sessions WHERE session_token = ?').run(sessionToken);
       return false;
     }
-    
+
     const result = db.prepare(`
-      UPDATE user_sessions 
-      SET last_activity_at = ? 
+      UPDATE user_sessions
+      SET last_activity_at = ?
       WHERE session_token = ?
     `).run(nowISO, sessionToken);
 
-    console.log('🔄 Activity update query result:', result.changes);
-
-    // Check for session timeout (2 hours)
     const lastActivity = new Date(existingSession.last_activity_at);
     const timeDiff = now.getTime() - lastActivity.getTime();
 
-    console.log('🔄 Time since last activity (ms):', timeDiff);
-    console.log('🔄 Session timeout threshold (ms):', this.SESSION_TIMEOUT);
-
     if (timeDiff > this.SESSION_TIMEOUT) {
-      // Session timed out
-      console.log('⏰ Session timed out, deleting');
       db.prepare('DELETE FROM user_sessions WHERE session_token = ?').run(sessionToken);
       return false;
     }
 
-    // Update user's last activity
     if (result.changes > 0) {
       db.prepare('UPDATE users SET last_activity_at = ? WHERE id = ?').run(nowISO, existingSession.user_id);
-      console.log('✅ User activity updated for user ID:', existingSession.user_id);
     }
 
     return result.changes > 0;
@@ -312,87 +293,53 @@ export class AuthService {
    * Validate session token
    */
   static validateSession(sessionToken: string): User | null {
-    console.log('🔍 Validating session token');
-    
-    // First, let's find the session without timestamp filtering to debug
-    const debugSession = db.prepare(`
-      SELECT s.expires_at, s.last_activity_at, u.username, u.is_active
-      FROM user_sessions s
-      JOIN users u ON s.user_id = u.id
-      WHERE s.session_token = ?
-    `).get(sessionToken) as any;
-
-    console.log('🔍 Debug session info:', debugSession);
-
-    if (!debugSession) {
-      console.log('❌ No session found for token');
-      return null;
-    }
-
-    const now = new Date();
-    const nowISO = now.toISOString();
-    
-    console.log('🔍 Current time:', nowISO);
-    console.log('🔍 Session expires at:', debugSession.expires_at);
-    console.log('🔍 Session last activity:', debugSession.last_activity_at);
-    
-    // Check if session has expired
-    if (debugSession.expires_at < nowISO) {
-      console.log('❌ Session has expired');
-      db.prepare('DELETE FROM user_sessions WHERE session_token = ?').run(sessionToken);
-      return null;
-    }
-
-    // Check if user is active
-    if (!debugSession.is_active) {
-      console.log('❌ User is not active');
-      return null;
-    }
-    
     const session = db.prepare(`
-      SELECT u.id, u.username, u.email, u.first_name, u.last_name, u.role, 
+      SELECT u.id, u.username, u.email, u.first_name, u.last_name, u.role,
              u.is_active, u.last_login_at, u.last_activity_at, u.created_at,
-             s.last_activity_at as session_activity
+             s.last_activity_at as session_activity, s.expires_at
       FROM user_sessions s
       JOIN users u ON s.user_id = u.id
       WHERE s.session_token = ?
     `).get(sessionToken) as any;
 
     if (!session) {
-      console.log('❌ Session data not found');
+      return null;
+    }
+
+    const now = new Date();
+    const nowISO = now.toISOString();
+
+    // Check if session has expired
+    if (session.expires_at < nowISO) {
+      db.prepare('DELETE FROM user_sessions WHERE session_token = ?').run(sessionToken);
+      return null;
+    }
+
+    // Check if user is active
+    if (!session.is_active) {
       return null;
     }
 
     // Fix timestamp parsing - handle both SQLite and ISO formats
     let lastActivity: Date;
     try {
-      // If it contains 'T', it's likely ISO format
       if (session.session_activity.includes('T')) {
         lastActivity = new Date(session.session_activity);
       } else {
-        // SQLite format - assume UTC and convert
         lastActivity = new Date(session.session_activity + ' UTC');
       }
-    } catch (error) {
-      console.log('❌ Error parsing timestamp:', session.session_activity);
-      // Fallback to current time to prevent errors
+    } catch {
       lastActivity = new Date();
     }
 
     const timeDiff = now.getTime() - lastActivity.getTime();
 
-    console.log('🔍 Time since last session activity (ms):', timeDiff);
-    console.log('🔍 Session timeout threshold (ms):', this.SESSION_TIMEOUT);
-    console.log('🔍 Parsed last activity:', lastActivity.toISOString());
-
     if (timeDiff > this.SESSION_TIMEOUT) {
-      // Session timed out, delete it
-      console.log('⏰ Session validation: Session timed out, deleting');
       db.prepare('DELETE FROM user_sessions WHERE session_token = ?').run(sessionToken);
       return null;
     }
 
-    const user = {
+    return {
       id: session.id,
       username: session.username,
       email: session.email,
@@ -404,9 +351,6 @@ export class AuthService {
       last_activity_at: session.last_activity_at,
       created_at: session.created_at
     };
-
-    console.log('✅ Session validation successful for user:', user.username, 'Role:', user.role);
-    return user;
   }
 
   /**

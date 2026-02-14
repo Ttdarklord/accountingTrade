@@ -1,7 +1,11 @@
 import express from 'express';
 import db from '../database/connection';
+import { requireAuth } from '../middleware/auth';
 
 const router = express.Router();
+
+// All notification routes require authentication
+router.use(requireAuth);
 
 // Interface for notifications
 interface Notification {

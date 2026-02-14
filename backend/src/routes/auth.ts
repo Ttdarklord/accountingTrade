@@ -8,8 +8,8 @@ const router = express.Router();
 
 // Rate limiting for login attempts
 const loginLimiter = rateLimit({
-  windowMs: 5 * 60 * 1000, // 5 minutes (reduced from 15)
-  max: 15, // 15 attempts per window per IP (increased from 5)
+  windowMs: 5 * 60 * 1000, // 5 minutes
+  max: 5, // 5 attempts per 5 minutes per IP
   message: {
     success: false,
     error: 'Too many login attempts. Please try again later.'
@@ -50,14 +50,7 @@ router.post('/login', loginLimiter, [
     const ipAddress = req.ip || req.connection.remoteAddress || 'unknown';
     const userAgent = req.get('User-Agent') || 'unknown';
 
-    console.log('🔐 Login attempt for username:', username);
-    console.log('🔐 IP Address:', ipAddress);
-
-    // Attempt login
     const loginResult = await AuthService.login(username, password, ipAddress, userAgent);
-
-    console.log('✅ Login successful for:', loginResult.user.username);
-    console.log('🔐 Session token created:', loginResult.sessionToken);
 
     // Set session cookie
     res.cookie('sessionToken', loginResult.sessionToken, {
@@ -65,15 +58,6 @@ router.post('/login', loginLimiter, [
       secure: process.env.NODE_ENV === 'production',
       sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
       maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
-      path: '/'
-    });
-
-    console.log('🍪 Session cookie set with token');
-    console.log('🍪 Cookie settings:', {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-      maxAge: 7 * 24 * 60 * 60 * 1000,
       path: '/'
     });
 
@@ -165,12 +149,8 @@ router.post('/users', requireSuperAdmin, createUserLimiter, [
   body('role').optional().isIn(['regular', 'superadmin']).withMessage('Invalid role')
 ], async (req: Request, res: Response) => {
   try {
-    console.log('🔐 Create user request body:', req.body);
-    
-    // Check validation errors
     const errors = validationResult(req);
     if (!errors.isEmpty()) {
-      console.log('❌ User creation validation failed:', errors.array());
       return res.status(400).json({
         success: false,
         error: 'Validation failed',
@@ -187,8 +167,6 @@ router.post('/users', requireSuperAdmin, createUserLimiter, [
       role: req.body.role || 'regular'
     };
 
-    console.log('🔐 Creating user with data:', { ...userData, password: '[REDACTED]' });
-
     const user = await AuthService.createUser(userData, req.user!.id);
 
     // Log user creation
@@ -202,8 +180,6 @@ router.post('/users', requireSuperAdmin, createUserLimiter, [
       req.get('User-Agent') || 'unknown',
       true
     );
-
-    console.log('✅ User created successfully:', user.username);
 
     res.status(201).json({
       success: true,

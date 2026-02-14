@@ -1,21 +1,33 @@
 import express from 'express';
+import db from '../database/connection';
 import { SettlementService } from '../services/settlementService';
+import { requireAuth } from '../middleware/auth';
 
 const router = express.Router();
+
+// All settlement routes require authentication
+router.use(requireAuth);
 
 // GET /api/settlements/summary - Get settlement summary for dashboard
 router.get('/summary', async (req, res) => {
   try {
-    // TODO: Implement getSettlementSummary method
-    const summary = {
-      total_settlements: 0,
-      pending_settlements: 0,
-      completed_settlements: 0
-    };
-    
+    const summary = db.prepare(`
+      SELECT
+        COUNT(*) as total_settlements,
+        SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END) as pending_settlements,
+        SUM(CASE WHEN status = 'PARTIAL' THEN 1 ELSE 0 END) as partial_settlements,
+        SUM(CASE WHEN status = 'COMPLETED' THEN 1 ELSE 0 END) as completed_settlements
+      FROM trades
+    `).get() as any;
+
     res.json({
       success: true,
-      data: summary
+      data: {
+        total_settlements: summary?.total_settlements || 0,
+        pending_settlements: summary?.pending_settlements || 0,
+        partial_settlements: summary?.partial_settlements || 0,
+        completed_settlements: summary?.completed_settlements || 0
+      }
     });
   } catch (error) {
     res.status(500).json({

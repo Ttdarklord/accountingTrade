@@ -1,4 +1,5 @@
-import { Routes, Route } from 'react-router-dom'
+import React from 'react'
+import { Routes, Route, Link } from 'react-router-dom'
 import { AuthProvider, useAuth } from './contexts/AuthContext'
 import { Sidebar } from './components/layout/Sidebar'
 import { Header } from './components/layout/Header'
@@ -12,6 +13,65 @@ import Counterparts from './pages/Counterparts'
 import { Journal } from './pages/Journal'
 import Login from './pages/Login'
 import UserManagement from './pages/UserManagement'
+
+// Error Boundary component to catch runtime errors
+class ErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; error: Error | null }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props)
+    this.state = { hasError: false, error: null }
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, error }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+          <div className="text-center max-w-md">
+            <h1 className="text-2xl font-bold text-gray-900 mb-4">Something went wrong</h1>
+            <p className="text-gray-600 mb-4">
+              {this.state.error?.message || 'An unexpected error occurred'}
+            </p>
+            <button
+              onClick={() => {
+                this.setState({ hasError: false, error: null })
+                window.location.href = '/'
+              }}
+              className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+            >
+              Return to Dashboard
+            </button>
+          </div>
+        </div>
+      )
+    }
+
+    return this.props.children
+  }
+}
+
+// 404 Not Found page
+function NotFound() {
+  return (
+    <div className="flex items-center justify-center h-full">
+      <div className="text-center">
+        <h1 className="text-4xl font-bold text-gray-900 mb-2">404</h1>
+        <p className="text-gray-600 mb-4">Page not found</p>
+        <Link
+          to="/"
+          className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 inline-block"
+        >
+          Return to Dashboard
+        </Link>
+      </div>
+    </div>
+  )
+}
 
 function AppContent() {
   const { isAuthenticated, isLoading } = useAuth();
@@ -48,6 +108,7 @@ function AppContent() {
               <Route path="/counterparts" element={<Counterparts />} />
               <Route path="/journal" element={<Journal />} />
               <Route path="/users" element={<UserManagement />} />
+              <Route path="*" element={<NotFound />} />
             </Routes>
           </main>
         </div>
@@ -58,10 +119,12 @@ function AppContent() {
 
 function App() {
   return (
-    <AuthProvider>
-      <AppContent />
-    </AuthProvider>
+    <ErrorBoundary>
+      <AuthProvider>
+        <AppContent />
+      </AuthProvider>
+    </ErrorBoundary>
   );
 }
 
-export default App 
+export default App

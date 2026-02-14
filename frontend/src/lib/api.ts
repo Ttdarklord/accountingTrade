@@ -57,11 +57,13 @@ api.interceptors.response.use(
     return response
   },
   (error) => {
-    // Handle common errors
     if (error.response?.status === 401) {
-      // Handle unauthorized
+      // Redirect to login on authentication failure
+      // Avoid redirect loop if already on login page
+      if (!window.location.pathname.includes('/login')) {
+        window.location.href = '/login';
+      }
     } else if (error.response?.status >= 500) {
-      // Handle server errors
       console.error('Server error:', error.response.data)
     }
     return Promise.reject(error)

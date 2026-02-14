@@ -1,8 +1,12 @@
 import express from 'express';
 import db from '../database/connection';
 import { CounterpartBalance, CounterpartStatementLine, Currency } from '../types';
+import { requireAuth } from '../middleware/auth';
 
 const router = express.Router();
+
+// All counterpart routes require authentication
+router.use(requireAuth);
 
 // GET /api/counterparts/balances - Get all counterpart balances
 router.get('/balances', async (req, res) => {
